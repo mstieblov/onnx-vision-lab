@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+dist/
+build/
+
+# Models & datasets (keep repos lightweight)
+models/*.pt
+models/*.onnx
+models/*.rknn
+models/*.engine
+data/
+datasets/
+runs/
+outputs/
+*.mp4
+*.avi
+*.mkv
+*.webm
+.pytest_cache/
+
+# Env / IDE
+.env
+.vscode/
+.idea/
+.DS_Store
