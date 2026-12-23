@@ -1,6 +1,10 @@
-# edge-cv-starter
+# onnx-vision-lab
 
-Small edge computer vision playground: raw ONNX Runtime YOLO inference (no Ultralytics at runtime), custom multi-object tracker, RF-noise testing, and CPU benchmarks. Built on a Linux laptop with no dedicated GPU (Ryzen 7 7735HS, 32 GB RAM).
+Hands-on lab for edge computer vision on CPU: raw ONNX Runtime YOLO inference (no Ultralytics at runtime), custom multi-object tracking, affine camera-motion compensation, simulated RF-noise tests, dynamic INT8 quantization, CPU latency benchmarks, and small dataset/labeling scripts.
+
+Stack: Python 3.12 · `onnxruntime` · `opencv-python` · `numpy` · `albumentations` · `pytest` · `uv` *(optional export/training: `ultralytics`, `onnx`, CPU PyTorch)*
+
+Built and tested on a Linux laptop with no dedicated GPU (Ryzen 7 7735HS, 32 GB RAM).
 
 ![demo](docs/demo_preview.jpg)
 
