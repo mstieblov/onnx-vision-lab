@@ -76,3 +76,30 @@ def test_draw_hud_renders_active_and_coasting_tracks() -> None:
     out = draw_hud(frame, state, fps=100.0, timings=timings, labels=("drone",))
     assert out.shape == frame.shape
     assert not np.array_equal(out, frame)
+
+
+def test_rf_noise_high_level_covers_bands_and_bursts() -> None:
+    frame = np.full((120, 160, 3), 128, dtype=np.uint8)
+    rng = np.random.default_rng(0)
+    # Run multiple frames at level=1.0 to deterministically hit scanline + dropout paths
+    outputs = [apply_rf_noise(frame, 1.0, rng) for _ in range(120)]
+    assert all(o.shape == frame.shape and o.dtype == np.uint8 for o in outputs)
+    assert any(float(o.mean()) < 100.0 for o in outputs)
+
+
+def test_load_labels_edge_cases(tmp_path: Path) -> None:
+    import pytest
+    from edge_cv.labels import COCO_CLASSES
+
+    assert load_labels(None) == COCO_CLASSES
+    with pytest.raises(FileNotFoundError):
+        load_labels(str(tmp_path / "missing.yaml"))
+
+    yaml_list = tmp_path / "list.yaml"
+    yaml_list.write_text("names: [drone, person, car]\n", encoding="utf-8")
+    assert load_labels(str(yaml_list)) == ("drone", "person", "car")
+
+    yaml_bad = tmp_path / "bad.yaml"
+    yaml_bad.write_text("names: invalid\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="Unsupported 'names' format"):
+        load_labels(str(yaml_bad))

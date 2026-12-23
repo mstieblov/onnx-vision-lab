@@ -3,8 +3,33 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
 from edge_cv.detector import OnnxYoloDetector, letterbox
+
+
+class _FakeIO:
+    def __init__(self, name: str, typ: str = "tensor(float)") -> None:
+        self.name = name
+        self.type = typ
+
+
+class _FakeSession:
+    def __init__(self, output: np.ndarray, input_type: str = "tensor(float)") -> None:
+        self._output = output
+        self._input_type = input_type
+
+    def get_inputs(self) -> list[_FakeIO]:
+        return [_FakeIO("images", self._input_type)]
+
+    def get_outputs(self) -> list[_FakeIO]:
+        return [_FakeIO("output0")]
+
+    def get_providers(self) -> list[str]:
+        return ["CPUExecutionProvider"]
+
+    def run(self, output_names: object, feed: dict[str, np.ndarray]) -> list[np.ndarray]:
+        return [self._output]
 
 
 def test_letterbox_preserves_square_output_and_ratio() -> None:
@@ -52,3 +77,49 @@ def test_postprocess_empty_when_below_threshold() -> None:
     res = det.postprocess(raw, orig_shape=(320, 320), ratio=1.0, pad=(0.0, 0.0))
     assert len(res.scores) == 0
     assert res.boxes_xyxy.shape == (0, 4)
+
+
+def test_postprocess_invalid_shapes_raise() -> None:
+    det = OnnxYoloDetector.__new__(OnnxYoloDetector)
+    det.conf_threshold = 0.3
+    det.iou_threshold = 0.45
+
+    with pytest.raises(ValueError, match="Unexpected output shape"):
+        det.postprocess(np.zeros((1, 2, 3, 4), dtype=np.float32), (320, 320), 1.0, (0.0, 0.0))
+
+    with pytest.raises(ValueError, match="Expected >=5 columns"):
+        det.postprocess(np.zeros((1, 4, 10), dtype=np.float32), (320, 320), 1.0, (0.0, 0.0))
+
+
+def test_init_missing_model_raises(tmp_path: object) -> None:
+    with pytest.raises(FileNotFoundError, match="ONNX model not found"):
+        OnnxYoloDetector(f"{tmp_path}/does_not_exist.onnx")
+
+
+def test_init_preprocess_fp16_and_detect_timed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: object
+) -> None:
+    from pathlib import Path
+
+    model_file = Path(str(tmp_path)) / "fake.onnx"
+    model_file.write_bytes(b"fake")
+
+    raw = np.zeros((1, 5, 10), dtype=np.float32)
+    raw[0, :, 0] = [160.0, 160.0, 40.0, 40.0, 0.90]
+    fake_sess = _FakeSession(raw, input_type="tensor(float16)")
+    monkeypatch.setattr("edge_cv.detector.ort.InferenceSession", lambda *a, **kw: fake_sess)
+
+    det = OnnxYoloDetector(model_file, imgsz=320, conf_threshold=0.4, intra_op_threads=2)
+    assert det.active_providers == ["CPUExecutionProvider"]
+
+    frame = np.full((320, 320, 3), 128, dtype=np.uint8)
+    tensor, ratio, pad = det.preprocess(frame)
+    assert tensor.shape == (1, 3, 320, 320)
+    assert tensor.dtype == np.float16
+    assert ratio == 1.0 and pad == (0.0, 0.0)
+
+    res = det.detect(frame)
+    assert len(res.scores) == 1
+    res_t, timings = det.detect_timed(frame)
+    assert len(res_t.scores) == 1
+    assert timings.total_ms >= 0.0

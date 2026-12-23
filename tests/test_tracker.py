@@ -192,3 +192,29 @@ def test_camera_motion_keeps_coasting_parked_car_glued_during_pan() -> None:
     s2 = tracker.update(_det([], []), camera_shift=(-20.0, 0.0))
     assert len(s2) == 1 and s2.tracks[0].coasting
     np.testing.assert_allclose(s2.tracks[0].box_xyxy[0], 460.0 - 40.0, atol=1.0)
+
+
+def test_velocity_clamping_and_confirmed_skipped_class_coasting() -> None:
+    from edge_cv.tracker import _compute_iou_matrix
+
+    assert _compute_iou_matrix(np.empty((0, 4)), np.empty((0, 4))).shape == (0, 0)
+
+    tracker = TargetTracker(
+        track_activation_threshold=0.4,
+        min_hits=2,
+        lost_track_buffer=5,
+        iou_threshold=0.2,
+        velocity_alpha=1.0,
+        max_velocity_px=5.0,
+    )
+    # 25 px jump overlaps enough to match while exceeding max_velocity_px=5.0
+    tracker.update(_det([[100, 100, 140, 140]], [0.85], cids=[1]), active_classes={0, 1, 2})
+    s = tracker.update(_det([[125, 100, 165, 140]], [0.85], cids=[1]), active_classes={0, 1, 2})
+    vx, _ = s.tracks[0].velocity_px_per_frame
+    assert np.isclose(vx, 5.0, atol=1e-4)
+
+    # Skipped class (only class 0 active) coasts confirmed class 1 without incrementing misses
+    s_skip = tracker.update(_det([], []), active_classes={0})
+    assert len(s_skip) == 1
+    assert s_skip.tracks[0].class_id == 1
+    assert not s_skip.tracks[0].coasting
