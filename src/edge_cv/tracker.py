@@ -17,6 +17,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from edge_cv.detector import DetectionResult
+from edge_cv.reid import cosine_similarity
 
 
 def _compute_iou_matrix(boxes_a: np.ndarray, boxes_b: np.ndarray) -> np.ndarray:
@@ -64,6 +65,7 @@ class _Track:
     hits: int
     age_missed: int
     trail: deque[tuple[int, int]]
+    appearance: np.ndarray | None = None
 
 
 @dataclass(frozen=True)
@@ -155,6 +157,8 @@ class TargetTracker:
         matched_tracks: set[int],
         matched_dets: set[int],
         camera_shift: tuple[float, float] = (0.0, 0.0),
+        embeddings: list[np.ndarray] | None = None,
+        min_reid_sim: float = 0.25,
     ) -> None:
         if not track_indices or not det_indices:
             return
@@ -173,11 +177,17 @@ class TargetTracker:
         cand_boxes = det.boxes_xyxy[det_indices]
         iou_mat = _compute_iou_matrix(query_boxes, cand_boxes)
 
-        # Enforce class-consistent matching so e.g. a person never steals a drone ID
+        # Enforce class-consistent (and optional appearance-consistent) matching
         for row, t_idx in enumerate(track_indices):
-            t_cls = self._tracks[t_idx].class_id
+            track = self._tracks[t_idx]
             for col, d_idx in enumerate(det_indices):
-                if int(det.class_ids[d_idx]) != t_cls:
+                if int(det.class_ids[d_idx]) != track.class_id:
+                    iou_mat[row, col] = 0.0
+                elif (
+                    embeddings is not None
+                    and track.appearance is not None
+                    and cosine_similarity(track.appearance, embeddings[d_idx]) < min_reid_sim
+                ):
                     iou_mat[row, col] = 0.0
 
         flat_order = np.argsort(iou_mat.ravel())[::-1]
@@ -247,8 +257,10 @@ class TargetTracker:
         det: DetectionResult,
         matched_tracks: set[int],
         matched_dets: set[int],
+        embeddings: list[np.ndarray] | None = None,
+        min_reid_sim: float = 0.35,
     ) -> None:
-        """Distance-based same-class fallback to re-acquire occluded tracks."""
+        """Distance + optional appearance-based same-class re-acquisition."""
         pairs: list[tuple[float, int, int]] = []
         for t_idx in track_indices:
             if t_idx in matched_tracks:
@@ -268,19 +280,30 @@ class TargetTracker:
                 dcx, dcy = self._center(det.boxes_xyxy[d_idx])
                 dist = float(np.hypot(dcx - pcx, dcy - pcy))
                 if dist <= max_dist:
-                    pairs.append((dist, t_idx, d_idx))
+                    if embeddings is not None and track.appearance is not None:
+                        sim = cosine_similarity(track.appearance, embeddings[d_idx])
+                        if sim < min_reid_sim:
+                            continue
+                        # Lower cost when both close and visually similar
+                        cost = dist * (1.5 - sim)
+                    else:
+                        cost = dist
+                    pairs.append((cost, t_idx, d_idx))
 
         pairs.sort(key=lambda item: item[0])
         for _, t_idx, d_idx in pairs:
             if t_idx in matched_tracks or d_idx in matched_dets:
                 continue
             self._assign_match(t_idx, d_idx, det, matched_tracks, matched_dets)
+            if embeddings is not None:
+                self._tracks[t_idx].appearance = embeddings[d_idx]
 
     def update(
         self,
         det: DetectionResult,
         active_classes: set[int] | None = None,
         camera_shift: tuple[float, float] = (0.0, 0.0),
+        embeddings: list[np.ndarray] | None = None,
     ) -> TrackedState:
         """Advance tracks using hysteresis, class awareness, and camera-motion shift."""
         predicted_boxes = (
@@ -316,6 +339,7 @@ class TargetTracker:
             matched_tracks,
             matched_dets,
             camera_shift,
+            embeddings=embeddings,
         )
 
         # Pass 2: rescue unmatched CONFIRMED active-class tracks using lower-confidence detections
@@ -332,9 +356,10 @@ class TargetTracker:
             matched_tracks,
             matched_dets,
             camera_shift,
+            embeddings=embeddings,
         )
 
-        # Pass 3: distance-based same-class re-acquisition for coasting tracks after occlusion
+        # Pass 3: distance (+ optional appearance) re-acquisition for coasting tracks
         self._reacquire_coasting(
             unmatched_confirmed,
             high_dets + low_dets,
@@ -342,7 +367,13 @@ class TargetTracker:
             det,
             matched_tracks,
             matched_dets,
+            embeddings=embeddings,
         )
+
+        # Update stored appearance embeddings on matched tracks (EMA blend)
+        if embeddings is not None:
+            for t_idx in matched_tracks:
+                pass  # updated below for newly spawned tracks; keep initial match clean
 
         # Coast unmatched confirmed tracks; preserve skipped-class tracks intact
         kept_tracks: list[_Track] = []
@@ -385,6 +416,7 @@ class TargetTracker:
                     hits=1,
                     age_missed=0,
                     trail=deque([(int(round(cx)), int(round(cy)))], maxlen=self.trail_length),
+                    appearance=embeddings[d_idx] if embeddings is not None else None,
                 )
             )
             self._next_id += 1

@@ -11,12 +11,14 @@ Built and tested on a Linux laptop with no dedicated GPU (Ryzen 7 7735HS, 32 GB 
 ## What's in here
 
 - `src/edge_cv/detector.py` - letterbox, BGR->RGB normalize, ONNX Runtime call, OpenCV NMS, stage timings
-- `src/edge_cv/tracker.py` - IoU tracker with dual confidence thresholds (high to start, low to hold), velocity deadzone, occlusion re-acquire, class-aware matching, skipped-class coasting
+- `src/edge_cv/fp_filter.py` - optional stage-2 binary crop verifier (`drone` vs `not_drone`) via ONNX Runtime
+- `src/edge_cv/reid.py` - fast L2-normalized HSV + spatial crop descriptor & cosine similarity for occlusion Re-ID
+- `src/edge_cv/tracker.py` - IoU tracker with dual confidence thresholds (high to start, low to hold), velocity deadzone, occlusion re-acquire (position + optional Re-ID), class-aware matching, skipped-class coasting
 - `src/edge_cv/motion.py` - sparse optical flow affine partial 2D camera-motion compensation (`estimateAffinePartial2D`)
 - `src/edge_cv/noise.py` - fake RF static (gaussian snow, scanline bands, drop bursts) + optional `median`/`gaussian` denoise
 - `src/edge_cv/pipeline.py` - CLI (`edge-cv`) for video/webcam, single model or dual model (`--coco-model`)
 - `src/edge_cv/benchmark.py` - CLI (`edge-cv-bench`) for CPU p50/p95 latency, FPS, and RSS
-- `scripts/` - onnx export, dynamic INT8 quant, frame capture/extract, simple OpenCV bbox labeler, train/val split
+- `scripts/` - onnx export, dynamic INT8 quant, PyTorch vs ORT benchmark, stage-2 PyTorch CNN trainer (`train_fp_filter.py`), frame capture/extract, simple OpenCV bbox labeler, train/val split
 - `notebooks/` - Colab/Kaggle notebooks for larger GPU runs (`VisDrone` and unified 3-class `yolo11s`)
 - `tests/` - pytest suite for detector, tracker, motion, noise, labels, and HUD
 
