@@ -1,83 +1,89 @@
 # edge-cv-starter
 
-A Track A (**Computer Vision & Edge AI**) project built for a **CPU-only Linux laptop** (AMD Ryzen 7 7735HS / 32 GB RAM) with optional **Kaggle / Colab GPU training**.
+Small edge computer vision playground: raw ONNX Runtime YOLO inference (no Ultralytics at runtime), custom multi-object tracker, RF-noise testing, and CPU benchmarks. Built on a Linux laptop with no dedicated GPU (Ryzen 7 7735HS, 32 GB RAM).
 
-![Side-by-side demo: 3-class affine CMC tracking and RF-noise resilience](docs/demo_preview.jpg)
+![demo](docs/demo_preview.jpg)
 
-## Key Features
+## What's in here
 
-- **Raw ONNX Runtime Detector** (`src/edge_cv/detector.py`) — letterbox resize, BGR→RGB normalization, OpenCV NMS, and per-stage latency timings (`prep | infer | nms | track`), with zero Ultralytics runtime overhead.
-- **Two-Threshold Hysteresis Tracker** (`src/edge_cv/tracker.py`) — ByteTrack-style dual thresholds (`--conf` to spawn, `--low-conf` to keep confirmed green locks alive under noise), `min_hits` glitch suppression, velocity coasting (`--lost-buffer`), and class-aware matching.
-- **3-Class Tracking Mode** (`--coco-model`) — merges custom **`drone`** (`green`) with COCO **`person`** (`cyan`) and **`car`** (`yellow`), with independent `--coco-imgsz` and `--coco-every` controls.
-- **RF-Noise Simulator & Denoising** (`src/edge_cv/noise.py`) — reproducible Gaussian snow, scanline glitches, and signal-drop bursts (`--rf-noise 0.0..1.0`) plus fast `--denoise median|gaussian`.
-- **Dataset & Edge Tooling** (`scripts/`):
-  - `export_onnx.py` — export `.pt` → static `.onnx`
-  - `quantize_onnx.py` — dynamic INT8 quantization (`QUInt8`)
-  - `capture_frames.py` / `extract_frames.py` / `label_frames.py` / `split_dataset.py` — local dataset workflow
-- **Unit Tests** (`tests/`) — `pytest` suite covering preprocessing/NMS, hysteresis tracking, class isolation, RF noise, label loading, and HUD rendering.
+- `src/edge_cv/detector.py` - letterbox, BGR->RGB normalize, ONNX Runtime call, OpenCV NMS, stage timings
+- `src/edge_cv/tracker.py` - IoU tracker with dual confidence thresholds (high to start, low to hold), velocity deadzone, occlusion re-acquire, class-aware matching, skipped-class coasting
+- `src/edge_cv/motion.py` - sparse optical flow affine partial 2D camera-motion compensation (`estimateAffinePartial2D`)
+- `src/edge_cv/noise.py` - fake RF static (gaussian snow, scanline bands, drop bursts) + optional `median`/`gaussian` denoise
+- `src/edge_cv/pipeline.py` - CLI (`edge-cv`) for video/webcam, single model or dual model (`--coco-model`)
+- `src/edge_cv/benchmark.py` - CLI (`edge-cv-bench`) for CPU p50/p95 latency, FPS, and RSS
+- `scripts/` - onnx export, dynamic INT8 quant, frame capture/extract, simple OpenCV bbox labeler, train/val split
+- `notebooks/` - Colab/Kaggle notebooks for larger GPU runs (`VisDrone` and unified 3-class `yolo11s`)
+- `tests/` - pytest suite for detector, tracker, motion, noise, labels, and HUD
 
-## Quickstart
+## Run it
 
 ```bash
-cd ~/Desktop/Projects/edge-cv-starter
 uv sync --python 3.12
-
-# Run unit tests
 .venv/bin/pytest -v
+```
 
-# Benchmark ONNX latency, FPS, and RAM
+Benchmark an ONNX model on CPU:
+
+```bash
 .venv/bin/edge-cv-bench --model models/drone_yolo11n_rf_320.onnx --imgsz 320 --threads 4 --runs 60
+```
 
-# Single-class drone tracking under simulated RF noise + median denoise
+Run drone tracking under simulated RF noise:
+
+```bash
 .venv/bin/edge-cv --model models/drone_yolo11n_rf_320.onnx --labels data/drone_v5_rf/data.yaml \
   --source data/quadcopter_sample.webm --imgsz 320 --conf 0.45 --low-conf 0.25 \
   --rf-noise 0.5 --denoise median --threads 4 --show
+```
 
-# 3-class tracking (drone 320 + person/car 640)
+Run 3-class tracking (drone 320 + COCO person/car 640 every 3rd frame):
+
+```bash
 .venv/bin/edge-cv --model models/drone_yolo11n_rf_320.onnx --coco-model models/yolo11n_640.onnx \
-  --coco-imgsz 640 --source data/quadcopter_sample.webm --imgsz 320 \
+  --coco-imgsz 640 --coco-every 3 --source data/quadcopter_sample.webm --imgsz 320 \
   --conf 0.45 --low-conf 0.25 --threads 4 --show
 ```
 
-## Measured Benchmarks (AMD Ryzen 7 7735HS, ONNX Runtime CPU, 4 threads)
+## Benchmarks (Ryzen 7 7735HS, ORT CPU, 4 threads)
 
-### 1. RF-Noise Robustness (`quadcopter_sample.webm`, 256 frames)
+Tested on a 256-frame 1080p quadcopter clip (`quadcopter_sample.webm`, Wikimedia Commons).
 
-| Model | Condition | Green Lock | Any Track | Latency p50 | Mean FPS |
-| :--- | :--- | :---: | :---: | :---: | :---: |
-| Clean-trained `yolo11n` | Clean | 242 / 256 (94.5%) | 254 / 256 (99.2%) | 12.41 ms | 79.4 |
-| Clean-trained `yolo11n` | RF noise `0.5` | 29 / 256 (11.3%) | 39 / 256 (15.2%) | 8.87 ms | 107.4 |
-| Clean-trained `yolo11n` | RF noise `0.5` + `median` | 84 / 256 (32.8%) | 119 / 256 (46.5%) | 9.59 ms | 98.5 |
-| **RF-augmented `yolo11n`** | Clean | 240 / 256 (93.8%) | 254 / 256 (99.2%) | 12.67 ms | 78.1 |
-| **RF-augmented `yolo11n`** | RF noise `0.5` | **167 / 256 (65.2%)** | **210 / 256 (82.0%)** | 9.76 ms | 96.8 |
-| **RF-augmented `yolo11n`** | RF noise `0.5` + `median` | **218 / 256 (85.2%)** | **249 / 256 (97.3%)** | **10.13 ms** | **93.4** |
+RF noise (`--rf-noise 0.5`):
 
-### 2. Small-Object Resolution Trade-Off (3-Class Mode)
+| model | mode | green lock | any track | p50 ms | fps |
+|---|---|---:|---:|---:|---:|
+| clean yolo11n | clean | 242/256 (94.5%) | 254/256 (99.2%) | 12.41 | 79.4 |
+| clean yolo11n | rf 0.5 | 29/256 (11.3%) | 39/256 (15.2%) | 8.87 | 107.4 |
+| clean yolo11n | rf 0.5 + median | 84/256 (32.8%) | 119/256 (46.5%) | 9.59 | 98.5 |
+| rf-aug yolo11n | clean | 240/256 (93.8%) | 254/256 (99.2%) | 12.67 | 78.1 |
+| rf-aug yolo11n | rf 0.5 | 167/256 (65.2%) | 210/256 (82.0%) | 9.76 | 96.8 |
+| rf-aug yolo11n | rf 0.5 + median | 218/256 (85.2%) | 249/256 (97.3%) | 10.13 | 93.4 |
 
-| Setup | `drone` Hits | `person` Hits | `car` Hits | Latency p50 | Mean FPS |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| `320` + `320` | 310 | 0 | 0 | 29.23 ms | 32.9 |
-| `320` + `640` | 331 | 158 | 27 | 62.24 ms | 15.8 |
+3-class resolution / multi-rate trade-off:
 
-### 3. Dynamic INT8 Quantization (Why You Always Benchmark!)
+| setup | drone | person | car | p50 ms | fps |
+|---|---:|---:|---:|---:|---:|
+| 320 + 320 (`every=1`) | 310 | 0 | 0 | 29.23 | 32.9 |
+| 320 + 640 (`every=1`) | 331 | 158 | 27 | 62.24 | 15.8 |
+| 320 + 640 (`every=3`, fixed) | 331 | 84 | 69 | 13.75 | 33.4 |
 
-| Model | Size | Peak RSS | Pure Infer p50 | Pure FPS | Video Active Lock |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| `drone_yolo11n_rf_320.onnx` (FP32) | 10.01 MB | 117.8 MB | **11.33 ms** | **89.0** | **240 / 256 (93.8%)** |
-| `drone_yolo11n_rf_320_int8.onnx` (QUInt8) | **2.75 MB** | **104.9 MB** | 17.98 ms | 55.6 | 213 / 256 (83.2%) |
+FP32 vs dynamic INT8 (`QUInt8`):
 
-Dynamic `QUInt8` shrinks the model **3.64×** and saves RAM, but on x86 AMD CPU without static calibrated QDQ/VNNI it is slower than FP32—FP32 remains the best choice on this laptop, while static INT8 shines on NPU/Jetson edge boards.
+| model | size | rss | p50 ms | fps | video active lock |
+|---|---:|---:|---:|---:|---:|
+| fp32 | 10.01 MB | 117.8 MB | 11.33 | 89.0 | 240/256 (93.8%) |
+| dynamic int8 | 2.75 MB | 104.9 MB | 17.98 | 55.6 | 213/256 (83.2%) |
 
-## Limitations & Engineering Lessons
-- **Small synthetic drone data:** Training on 243 synthetic drone renders (`drone_yolo11n_rf_320.onnx`) gives high recall (`250/256` frames at `conf >= 0.25`) but spawns false positives on dark clutter/branches (`119` frames with `>1 drone` track, `38–44` overlapping `person`/`car`).
-- **Hard negatives wipe out ghosts, at a recall cost:** Adding 59 real-world negative images + 108 COCO images (`unified_3class_320.onnx`) dropped `>1 drone` ghost tracks from **`119 → 0`** and overlaps from **`44 → 0`** at **86.6 FPS**, but 15 CPU epochs left the model too timid (`mean conf 0.17`) and `coco128` only had 46 car boxes.
-- **Dynamic INT8 isn't always faster:** Dynamic `QUInt8` shrank the model **3.64×** (`10.01 MB → 2.75 MB`), but on x86 AMD CPU without calibrated static QDQ/VNNI it ran slower than FP32 (**17.98 ms vs 11.33 ms**).
-- **Camera motion matters:** Handheld pans in `quadcopter_sample.webm` reached **-21.7 px/frame**; adding RANSAC affine 2D CMC (`src/edge_cv/motion.py`) + velocity deadzone stopped stationary targets drifting on camera pans.
-- **Tracker ≠ detector:** Occlusion recovery and hysteresis smooth dropouts, but true stability on moving cameras requires a larger real-world dataset trained into **one unified 3-class model**.
+## Notes / what's broken
 
-## Cloud Training (Kaggle / Google Colab)
-For larger real-world aerial datasets:
-- **VisDrone aerial detection:** `notebooks/train_visdrone_colab.ipynb`
-- **Unified 3-class (`drone`, `person`, `car`) `yolo11s` at `640×640`:** `notebooks/train_unified_3class_colab.ipynb`
+- The local drone model only trained on ~243 synthetic images (`quailrobot/drone-v5-sample`). It finds the drone well (`250/256` frames at `conf >= 0.25`) but spawns false drone boxes on branches, shadows, and car parts (`119` frames with >1 drone track).
+- Training a quick unified 3-class model with `coco128` + 59 negative images dropped those extra drone tracks from `119` to `0`, and overlaps over person/car from `44` to `0` at `86.6 FPS`. Problem: `15` CPU epochs left drone confidence too low (mean `0.17`), and `coco128` only has 46 car boxes.
+- Dynamic `QUInt8` made the file 3.64x smaller, but it's slower than FP32 on this AMD CPU (no static QDQ calibration / VNNI).
+- Handheld pans in the test video hit `-21.7 px/frame`, which is why the affine CMC and velocity deadzone are in there.
 
-Upload to a free T4/P100 GPU, export `best.onnx`, and drop it into `models/`.
+## Todo
+
+- Train a single unified `yolo11s` 640x640 model (`drone`, `person`, `car`) on a GPU with real data and hard negatives (`notebooks/train_unified_3class_colab.ipynb`)
+- Try static calibrated INT8 / OpenVINO on CPU, or TensorRT / RKNN on actual edge hardware
+- Add appearance Re-ID or a proper Kalman filter if needed after fixing the detector
