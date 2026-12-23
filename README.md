@@ -79,6 +79,15 @@ FP32 vs dynamic INT8 (`QUInt8`):
 | fp32 | 10.01 MB | 117.8 MB | 11.33 | 89.0 | 240/256 (93.8%) |
 | dynamic int8 | 2.75 MB | 104.9 MB | 17.98 | 55.6 | 213/256 (83.2%) |
 
+PyTorch eager vs ONNX Runtime (`320x320`, 4 threads, same `drone_yolo11n_rf_320` weights):
+
+| runtime | p50 ms | p95 ms | fps | rss |
+|---|---:|---:|---:|---:|
+| PyTorch eager (`.pt`) | 24.65 | 26.26 | 40.4 | 384.3 MB |
+| ONNX Runtime (`.onnx`) | 10.61 | 12.59 | 93.3 | ~117.8 MB* |
+
+*Standalone `edge-cv-bench` process without PyTorch loaded. ORT is **2.32x faster**.
+
 ## Notes / what's broken
 
 - The local drone model only trained on ~243 synthetic images (`quailrobot/drone-v5-sample`). It finds the drone well (`250/256` frames at `conf >= 0.25`) but spawns false drone boxes on branches, shadows, and car parts (`119` frames with >1 drone track).
